@@ -171,12 +171,14 @@
           '<a href="#/scan"><span class="qi y">' + icon('qr') + '</span>Quét mã QR</a>' +
           (canEdit() ? '<a href="#/new"><span class="qi">' + icon('plus') + '</span>Thêm tài sản</a>' : '') +
           '<a href="#/report"><span class="qi">' + icon('alert') + '</span>Báo sự cố</a>' +
+          (nuocOn() ? '<a href="#/nuoc"><span class="qi">' + icon('info') + '</span>Tra cứu nước</a>' : '') +
           (Auth.can(['BQT']) ? '<a href="#/dashboard"><span class="qi">' + icon('chart') + '</span>Tổng quan</a>' : '') +
           (Auth.can(['BQT', 'KY_THUAT']) ? '<button id="btn-share"><span class="qi">' + icon('share') + '</span>Gửi tổng hợp</button>' : '') +
           (Auth.can(['BQT', 'KY_THUAT']) ? '<a href="labels.html"><span class="qi">' + icon('printer') + '</span>In tem QR</a>' : '') + '</div></div>';
         b += '<div class="section"><div class="section-head"><h2>Cần làm</h2><a class="more" href="#/tasks">Xem tất cả</a></div>' +
           (h.tasks.length ? '<div class="register">' + h.tasks.map(taskRow).join('') + '</div>' : '<div class="panel">' + emptyBox('check', 'Không có việc quá hạn', 'Mọi lịch bảo trì đang trong hạn.') + '</div>') + '</div>';
       } else {
+        if (nuocOn()) b += nuocCard();
         if (cfg.hotline) b += '<a class="panel pad" href="tel:' + esc(cfg.hotline.replace(/[^\d+]/g, '')) + '" style="display:flex;gap:12px;align-items:center;text-decoration:none;color:inherit;margin-top:18px"><span class="qi" style="width:40px;height:40px;border-radius:9px;background:var(--bad-bg);color:var(--bad);display:grid;place-items:center">' + icon('phone') + '</span><span><b>Khẩn cấp cần xử lý ngay?</b><br><span class="muted">Gọi trực ban ' + esc(cfg.hotline) + '</span></span></a>';
         b += '<div class="section" style="margin-top:22px"><div class="section-head"><h2>Thiết bị theo nhóm</h2><a class="more" href="#/assets">Tất cả ' + h.stats.taiSan + '</a></div><div class="groups">' +
           h.groups.map(function (g) { return '<a class="group" href="#/assets?g=' + encodeURIComponent(g.ma) + '">' + monogram(g.ma, 'mono-badge') + '<span style="min-width:0"><span class="g-name">' + esc(g.ten) + '</span><br><span class="g-n">' + g.soLuong + ' thiết bị</span></span></a>'; }).join('') + '</div></div>';
@@ -494,6 +496,217 @@
     });
   }
 
+  /* ===== PHẦN 2B: tra cứu chỉ số nước cho cư dân (không cần đăng nhập) ===== */
+  // Dữ liệu lấy từ app ghi số nước (Apps Script riêng). Bật bằng cách điền NUOC_API_URL trong config.js.
+  var NUOC_URL = function () { var u = (window.APP_CONFIG || {}).NUOC_API_URL; return (u && !/DAN_LINK|XXXX/.test(u)) ? u : ''; };
+  var nuocOn = function () { return !!NUOC_URL(); };
+
+  function nuocCall(fn, args) {
+    var url = NUOC_URL();
+    if (!url) return Promise.reject(new Error('Chưa cấu hình tra cứu chỉ số nước.'));
+    var ctl = ('AbortController' in window) ? new AbortController() : null, timer = ctl ? setTimeout(function () { ctl.abort(); }, 45000) : null;
+    return fetch(url, { method: 'POST', body: JSON.stringify({ fn: fn, args: args }), headers: { 'Content-Type': 'text/plain;charset=utf-8' }, redirect: 'follow', signal: ctl ? ctl.signal : undefined })
+      .then(function (r) { return r.json(); })
+      .catch(function () { throw new Error('Không kết nối được máy chủ. Kiểm tra mạng rồi thử lại.'); })
+      .then(function (j) { if (timer) clearTimeout(timer); if (!j || j.error) throw new Error('Hệ thống đang bận, vui lòng thử lại sau ít phút.'); return j.result; },
+        function (e) { if (timer) clearTimeout(timer); throw e; });
+  }
+
+  var nuNum = function (n, d) { return (n === null || n === undefined || !isFinite(n)) ? '–' : new Intl.NumberFormat('vi-VN', { maximumFractionDigits: d === undefined ? 1 : d }).format(n); };
+  var nuMonth = function (k, short) { var m = /^(\d{4})-(\d{2})/.exec(k || ''); return m ? 'T' + (+m[2]) + (short ? '' : '/' + m[1]) : ''; };
+  var NU_DROP = '<svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3.2c3.4 4.3 6 7.4 6 10.6a6 6 0 0 1-12 0c0-3.2 2.6-6.3 6-10.6z"/><path d="M9.2 14.2a2.9 2.9 0 0 0 2.4 2.6"/></svg>';
+
+  function nuStyle() {
+    if (document.getElementById('nu-css')) return;
+    var st = document.createElement('style'); st.id = 'nu-css';
+    st.textContent =
+      '.nu-intro{color:var(--ink-2);margin:0 0 16px;font-size:14.5px}' +
+      '.nu-form{display:grid;gap:14px;padding:18px}' +
+      '.nu-form .row2{display:grid;grid-template-columns:120px 1fr;gap:12px}' +
+      '@media(max-width:380px){.nu-form .row2{grid-template-columns:1fr}}' +
+      '.nu-err{display:none;background:var(--bad-bg);color:var(--bad);border-radius:var(--r-ctl);padding:10px 12px;font-size:14px;font-weight:500}' +
+      '.nu-err.on{display:block}' +
+      '.nu-note{font-size:12.5px;color:var(--ink-3);margin:12px 2px 0}' +
+      '.nu-id{padding:18px}.nu-id .top{display:flex;align-items:flex-start;gap:12px;justify-content:space-between}' +
+      '.nu-id h2{font:700 30px/1.05 var(--font-display);margin:0 0 6px;letter-spacing:.01em}' +
+      '.nu-id .meta{display:grid;gap:3px;font-size:14px;color:var(--ink-2)}.nu-id .meta b{color:var(--ink);font-weight:600}' +
+      '.nu-id .upd{margin-top:12px;padding-top:10px;border-top:1px solid var(--line-2);font-size:12.5px;color:var(--ink-3)}' +
+      '.nu-hero{margin-top:12px;background:var(--petrol);color:var(--on-petrol);border-radius:var(--r-panel);padding:18px;display:flex;align-items:center;gap:16px}' +
+      '.nu-hero .dr{width:46px;height:46px;border-radius:12px;background:var(--signal);color:var(--on-signal);display:grid;place-items:center;flex:none}' +
+      '.nu-hero .dr .ico{width:26px;height:26px}' +
+      '.nu-hero .l{font-size:13px;opacity:.8}.nu-hero .v{font:700 44px/1 var(--font-display);letter-spacing:.005em}.nu-hero .v small{font:500 16px var(--font);opacity:.75;margin-left:4px}' +
+      '.nu-grid{display:grid;grid-template-columns:repeat(2,1fr);gap:10px;margin-top:10px}' +
+      '@media(min-width:620px){.nu-grid{grid-template-columns:repeat(4,1fr)}}' +
+      '.nu-stat{background:var(--surface);border:1px solid var(--line);border-radius:var(--r-panel);padding:13px 14px;min-width:0}' +
+      '.nu-stat .l{font-size:12.5px;color:var(--ink-2);line-height:1.25}.nu-stat .v{font:700 32px/1.1 var(--font-display);margin-top:4px}' +
+      '.nu-stat .v small{font:500 13px var(--font);color:var(--ink-3);margin-left:3px}.nu-stat .s{font-size:12px;color:var(--ink-3);margin-top:1px}' +
+      '.nu-card{margin-top:12px;padding:16px}.nu-card h3{font:700 21px/1.1 var(--font-display);margin:0 0 2px;letter-spacing:.01em}.nu-card .sub{font-size:13px;color:var(--ink-3);margin:0 0 10px}' +
+      '.nu-year{display:flex;align-items:center;gap:8px;margin-top:12px;font-size:13.5px;color:var(--ink-2)}.nu-year select{min-height:38px;width:auto;padding:4px 10px}' +
+      '.nu-read{min-height:22px;font-size:13.5px;margin-bottom:4px}.nu-read b{font-weight:600}.nu-read .tb{color:var(--ink-3)}' +
+      '.nu-chart{width:100%;height:auto;display:block;overflow:visible}' +
+      '.nu-chart .grid{stroke:var(--line-2);stroke-width:1}.nu-chart .ax{fill:var(--ink-3);font-size:10px}' +
+      '.nu-chart .bar{fill:var(--enamel);opacity:.55;transition:opacity .15s}.nu-chart .bar.last{opacity:.85}.nu-chart .bar.on{opacity:1;fill:var(--enamel-deep)}' +
+      ':root[data-theme="dark"] .nu-chart .bar.on{fill:var(--enamel-deep)}' +
+      '.nu-chart .avg{fill:none;stroke:var(--ink-3);stroke-width:1.6;stroke-dasharray:4 3}.nu-chart .dot{fill:var(--surface);stroke:var(--ink-3);stroke-width:1.4}' +
+      '.nu-chart .val{fill:var(--ink);font-size:9.5px;font-weight:600;text-anchor:middle}' +
+      '.nu-chart .hit{fill:transparent;cursor:pointer}.nu-chart g:focus-visible .hit{stroke:var(--enamel);stroke-width:2;rx:4}' +
+      '.nu-leg{display:flex;gap:16px;flex-wrap:wrap;font-size:12.5px;color:var(--ink-2);margin-top:8px}' +
+      '.nu-leg i{display:inline-block;vertical-align:middle;margin-right:6px}.nu-leg .a{width:12px;height:12px;border-radius:3px;background:var(--enamel)}.nu-leg .b{width:18px;border-top:2px dashed var(--ink-3);height:0}' +
+      '.nu-tbl{width:100%;border-collapse:collapse;font-size:14px}' +
+      '.nu-tbl th{font-size:11.5px;letter-spacing:.04em;text-transform:uppercase;color:var(--ink-3);text-align:right;font-weight:600;padding:6px 6px 8px;border-bottom:1px solid var(--line)}' +
+      '.nu-tbl th:first-child,.nu-tbl th:nth-child(2),.nu-tbl td:first-child,.nu-tbl td:nth-child(2){text-align:left}' +
+      '.nu-tbl td{padding:9px 6px;border-bottom:1px solid var(--line-2);text-align:right;font-variant-numeric:tabular-nums;vertical-align:top}' +
+      '.nu-tbl td:first-child{font-weight:600;white-space:nowrap}.nu-tbl td .t{display:block;font-size:12px;color:var(--ink-3)}' +
+      '.nu-tbl td.use{font-weight:700;color:var(--enamel)}.nu-tbl tr:last-child td{border-bottom:0}' +
+      '.nu-tbl tr.cur td{background:var(--enamel-soft)}' +
+      '@media(max-width:380px){.nu-tbl{font-size:13px}.nu-tbl th{font-size:10.5px;padding-left:3px;padding-right:3px}.nu-tbl td{padding-left:3px;padding-right:3px}}';
+    document.head.appendChild(st);
+  }
+
+  function nuToneOfStatus(s) {
+    var n = String(s || '').toLowerCase();
+    if (/hỏng|hu hong|ngưng|ngừng|khóa|khoá|tạm|hư/.test(n)) return 'bad';
+    if (/đang|hoạt động|bình thường|dùng/.test(n)) return 'ok';
+    return n ? 'warn' : '';
+  }
+
+  /* ---------- Biểu đồ cột (SVG, không dùng thư viện ngoài) ---------- */
+  function nuNiceMax(v) {
+    v = Math.max(v, 4); var raw = v / 4, mag = Math.pow(10, Math.floor(Math.log10(raw))), steps = [1, 2, 2.5, 5, 10], st = 10 * mag;
+    for (var i = 0; i < steps.length; i++) { if (steps[i] * mag >= raw) { st = steps[i] * mag; break; } }
+    return { step: st, max: st * 4 };
+  }
+  function nuChart(d) {
+    var W = 360, H = 230, L = 34, Rr = 8, T = 22, B = 32, pw = W - L - Rr, ph = H - T - B, slot = pw / 12, bw = slot * 0.62;
+    var byK = {}; d.thang.forEach(function (r) { byK[r.k] = r; });
+    var tbK = {}; (d.tbToa || []).forEach(function (r) { tbK[r.k] = r.v; });
+    var vals = d.thang.map(function (r) { return r.tt; }).concat((d.tbToa || []).map(function (r) { return r.v || 0; }));
+    var sc = nuNiceMax(Math.max.apply(null, vals.concat([1]))), y = function (v) { return T + ph - (v / sc.max) * ph; };
+    var s = '<svg class="nu-chart" viewBox="0 0 ' + W + ' ' + H + '" role="img" aria-label="Biểu đồ tiêu thụ nước theo tháng năm ' + esc(d.nam) + '">';
+    for (var g = 0; g <= 4; g++) {
+      var gv = sc.step * g;
+      s += '<line class="grid" x1="' + L + '" x2="' + (W - Rr) + '" y1="' + y(gv).toFixed(1) + '" y2="' + y(gv).toFixed(1) + '"/><text class="ax" x="' + (L - 6) + '" y="' + (y(gv) + 3.5).toFixed(1) + '" text-anchor="end">' + nuNum(gv, 1) + '</text>';
+    }
+    var line = [], dots = '', bars = '';
+    for (var m = 1; m <= 12; m++) {
+      var k = d.nam + '-' + ('0' + m).slice(-2), cx = L + slot * (m - 1) + slot / 2, r = byK[k];
+      s += '<text class="ax" x="' + cx.toFixed(1) + '" y="' + (H - B + 16) + '" text-anchor="middle">T' + m + '</text>';
+      if (tbK[k] !== undefined && tbK[k] !== null) { line.push(cx.toFixed(1) + ',' + y(tbK[k]).toFixed(1)); dots += '<circle class="dot" cx="' + cx.toFixed(1) + '" cy="' + y(tbK[k]).toFixed(1) + '" r="2.6"/>'; }
+      if (r) {
+        var top = y(r.tt), h = Math.max(1.5, T + ph - top);
+        bars += '<g tabindex="0" role="button" data-k="' + k + '" aria-label="' + esc(nuMonth(k) + ': ' + nuNum(r.tt) + ' mét khối') + '"><rect class="hit" x="' + (cx - slot / 2).toFixed(1) + '" y="' + T + '" width="' + slot.toFixed(1) + '" height="' + ph + '"/>' +
+          '<rect class="bar' + (k === d.thangMoiNhat ? ' last' : '') + '" data-bar="' + k + '" x="' + (cx - bw / 2).toFixed(1) + '" y="' + top.toFixed(1) + '" width="' + bw.toFixed(1) + '" height="' + h.toFixed(1) + '" rx="3"/>' +
+          '<text class="val" x="' + cx.toFixed(1) + '" y="' + (top - 4).toFixed(1) + '">' + nuNum(r.tt, 0) + '</text></g>';
+      }
+    }
+    s += bars + (line.length > 1 ? '<polyline class="avg" points="' + line.join(' ') + '"/>' : '') + dots + '</svg>';
+    return s;
+  }
+
+  function nuocCard() {
+    nuStyle();
+    return '<a class="panel pad" href="#/nuoc" style="display:flex;gap:12px;align-items:center;text-decoration:none;color:inherit;margin-top:18px"><span class="qi" style="width:40px;height:40px;border-radius:9px;background:var(--enamel-soft);color:var(--enamel);display:grid;place-items:center;flex:none">' + NU_DROP + '</span>' +
+      '<span style="min-width:0"><b style="display:block">Tra cứu chỉ số nước</b><span class="muted" style="font-size:13.5px">Xem lượng nước tiêu thụ của căn hộ theo tháng</span></span></a>';
+  }
+
+  /* ---------- Trang tra cứu ---------- */
+  function viewNuoc() {
+    var my = ++S.nav; setTitle('Tra cứu chỉ số nước'); nuStyle();
+    if (!nuocOn()) {
+      view.innerHTML = '<div class="page" style="padding-top:20px">' + emptyBox('info', 'Chưa bật tra cứu chỉ số nước', 'Ban quản lý chưa kết nối dữ liệu ghi số nước.', '<a class="btn" href="#/">Về trang chủ</a>') + '</div>';
+      return;
+    }
+    var lsGet = function (k) { try { return localStorage.getItem(k) || ''; } catch (e) { return ''; } };
+    var lsSet = function (k, v) { try { localStorage.setItem(k, v); } catch (e) { } };
+    view.innerHTML = '<div class="page" style="padding-top:20px"><div class="form-title">Tra cứu chỉ số nước</div>' +
+      '<p class="nu-intro">Nhập thông tin căn hộ để xem lượng nước tiêu thụ. Họ tên chủ hộ phải đúng như trong hợp đồng.</p>' +
+      '<form class="panel nu-form" id="nu-form" autocomplete="off" novalidate>' +
+      '<div class="row2"><div class="field"><label for="nu-toa">Tòa nhà</label><select class="select" id="nu-toa" required><option value="">Đang tải…</option></select></div>' +
+      '<div class="field"><label for="nu-ma">Mã căn hộ</label><input class="input" id="nu-ma" inputmode="text" autocapitalize="characters" placeholder="Ví dụ: PC0515" maxlength="20" required></div></div>' +
+      '<div class="field"><label for="nu-ten">Họ tên chủ hộ</label><input class="input" id="nu-ten" autocapitalize="words" placeholder="Ví dụ: Nguyễn Văn A" maxlength="80" required><span class="hint">Gõ có dấu hoặc không dấu đều được.</span></div>' +
+      '<div class="nu-err" id="nu-err" role="alert"></div>' +
+      '<button class="btn block" type="submit" id="nu-go">' + icon('search', 'sm') + 'Tra cứu</button></form>' +
+      '<p class="nu-note">Thông tin chỉ hiển thị cho đúng căn hộ bạn nhập. Nhập sai nhiều lần hệ thống sẽ tạm khóa căn hộ đó trong ít phút.</p></div>';
+    var sel = $('#nu-toa'), ma = $('#nu-ma'), ten = $('#nu-ten'), err = $('#nu-err'), form = $('#nu-form');
+    ma.value = lsGet('qlts_nu_ma');
+    nuocCall('traCuuNuocToa', []).then(function (r) {
+      if (my !== S.nav) return;
+      var last = lsGet('qlts_nu_toa');
+      sel.innerHTML = '<option value="">Chọn tòa</option>' + (r.toa || []).map(function (t) { return '<option value="' + esc(t) + '"' + (t === last ? ' selected' : '') + '>' + esc(t) + '</option>'; }).join('');
+      if (!last && ma.value) { var pre = (r.toa || []).filter(function (t) { return ma.value.toUpperCase().indexOf(String(t).toUpperCase()) === 0; })[0]; if (pre) sel.value = pre; }
+    }).catch(function () {
+      if (my !== S.nav) return;
+      var inp = document.createElement('input'); inp.className = 'input'; inp.id = 'nu-toa'; inp.placeholder = 'Ví dụ: PC'; inp.maxLength = 10; sel.replaceWith(inp); sel = inp;
+    });
+    // gõ mã căn hộ có tiền tố tòa thì tự chọn tòa
+    ma.addEventListener('input', function () {
+      var v = ma.value.toUpperCase();
+      if (sel.tagName === 'SELECT' && !sel.value) { var o = [].slice.call(sel.options).filter(function (x) { return x.value && v.indexOf(x.value.toUpperCase()) === 0; })[0]; if (o) sel.value = o.value; }
+    });
+    form.addEventListener('submit', function (e) {
+      e.preventDefault(); err.className = 'nu-err';
+      var toa = sel.value.trim(), m = ma.value.trim(), t = ten.value.trim();
+      if (!toa || !m || t.length < 3) { err.textContent = 'Vui lòng nhập đủ tòa nhà, mã căn hộ và họ tên chủ hộ.'; err.className = 'nu-err on'; return; }
+      busy($('#nu-go'), function () { return nuocCall('traCuuNuoc', [toa, m, t, '']); }).then(function (r) {
+        if (my !== S.nav) return;
+        if (!r || !r.ok) { err.textContent = (r && r.msg) || 'Thông tin không khớp.'; err.className = 'nu-err on'; return; }
+        lsSet('qlts_nu_toa', toa); lsSet('qlts_nu_ma', m);
+        window.scrollTo(0, 0);
+        nuResult(my, r, { toa: toa, ma: m, ten: t });
+      }).catch(function (x) { err.textContent = x.message; err.className = 'nu-err on'; });
+    });
+  }
+
+  function nuResult(my, d, q) {
+    var c = d.canHo, st = d.stats, tone = nuToneOfStatus(c.trangThai);
+    var head = '<div class="page" style="padding-top:20px"><div class="form-title">Chỉ số nước</div>' +
+      '<div class="panel nu-id"><div class="top"><div><h2>Căn hộ ' + esc(c.maCanHo) + '</h2><div class="meta"><span>Tòa <b>' + esc(c.toaNha) + '</b> · Tầng <b>' + esc(c.tang) + '</b></span>' +
+      '<span>Chủ hộ: <b>' + esc(c.chuHo) + '</b></span><span>Đồng hồ: <span class="mono">' + esc(c.maDongHo) + '</span></span></div></div>' +
+      (c.trangThai ? '<span class="tag ' + tone + '"><i class="dot"></i>' + esc(c.trangThai) + '</span>' : '') + '</div>';
+    if (!st) {
+      view.innerHTML = head + '<div class="upd">' + esc(d.msg || 'Chưa có dữ liệu ghi số.') + '</div></div><p style="margin-top:16px"><button class="btn ghost" id="nu-back">Tra cứu căn hộ khác</button></p></div>';
+      $('#nu-back').onclick = viewNuoc; return;
+    }
+    var newest = d.thang[d.thang.length - 1], first = d.thang[0];
+    var body = head + '<div class="upd">Lần ghi số gần nhất: ' + esc(newest.ngay) + '</div></div>' +
+      '<div class="nu-hero"><span class="dr">' + NU_DROP + '</span><div><div class="l">Tiêu thụ ' + esc(nuMonth(newest.k)) + '</div><div class="v">' + nuNum(st.moiNhat) + '<small>m³</small></div></div></div>' +
+      '<div class="nu-grid">' +
+      '<div class="nu-stat"><div class="l">Tổng từ ' + esc(nuMonth(first.k, true)) + ' đến ' + esc(nuMonth(newest.k)) + '</div><div class="v">' + nuNum(st.tong) + '<small>m³</small></div></div>' +
+      '<div class="nu-stat"><div class="l">Trung bình mỗi tháng</div><div class="v">' + nuNum(st.trungBinh) + '<small>m³</small></div><div class="s">' + st.soThang + ' tháng có số</div></div>' +
+      '<div class="nu-stat"><div class="l">Cao nhất</div><div class="v">' + nuNum(st.caoNhat.v) + '<small>m³</small></div><div class="s">' + esc(nuMonth(st.caoNhat.k)) + '</div></div>' +
+      '<div class="nu-stat"><div class="l">Thấp nhất</div><div class="v">' + nuNum(st.thapNhat.v) + '<small>m³</small></div><div class="s">' + esc(nuMonth(st.thapNhat.k)) + '</div></div></div>';
+    if (d.cacNam.length > 1) body += '<div class="nu-year"><label for="nu-nam">Xem năm</label><select class="select" id="nu-nam">' + d.cacNam.slice().reverse().map(function (y) { return '<option' + (y === d.nam ? ' selected' : '') + '>' + esc(y) + '</option>'; }).join('') + '</select></div>';
+    body += '<div class="panel nu-card"><h3>Tiêu thụ theo tháng, năm ' + esc(d.nam) + '</h3><p class="sub">Chạm vào một cột để xem chi tiết.</p><div class="nu-read" id="nu-read"></div>' + nuChart(d) +
+      '<div class="nu-leg"><span><i class="a"></i>Căn hộ của bạn (m³)</span><span><i class="b"></i>Trung bình cùng tòa</span></div></div>';
+    body += '<div class="panel nu-card"><h3>Chi tiết các lần ghi số</h3><p class="sub">Chỉ số tính theo m³.</p><table class="nu-tbl"><thead><tr><th>Tháng</th><th>Ngày ghi</th><th>Cũ</th><th>Mới</th><th>Tiêu thụ</th></tr></thead><tbody>' +
+      d.thang.slice().reverse().map(function (r, i) {
+        var p = String(r.ngay).split(' ');
+        return '<tr' + (i === 0 ? ' class="cur"' : '') + '><td>' + esc(nuMonth(r.k)) + '</td><td>' + esc(p[0] || '') + '<span class="t">' + esc(p[1] || '') + '</span></td><td>' + nuNum(r.cu, 0) + '</td><td>' + nuNum(r.moi, 0) + '</td><td class="use">' + nuNum(r.tt) +
+          (r.thay ? '<span class="t">thay đồng hồ</span>' : '') + '</td></tr>';
+      }).join('') + '</tbody></table>' +
+      (d.thang.some(function (r) { return r.thay; }) ? '<p class="nu-note">Tháng có thay đồng hồ: chỉ số cũ đã được quy đổi để tính đúng lượng tiêu thụ.</p>' : '') + '</div>';
+    body += '<p class="nu-note">Số liệu do Ban quản lý cập nhật sau mỗi kỳ ghi số' + (S.cfg && S.cfg.hotline ? '. Cần hỗ trợ xin gọi ' + esc(S.cfg.hotline) : '') + '.</p>' +
+      '<p style="margin-top:14px"><button class="btn ghost" id="nu-back">' + icon('search', 'sm') + 'Tra cứu căn hộ khác</button></p></div>';
+    view.innerHTML = body;
+    var tbK = {}; (d.tbToa || []).forEach(function (r) { tbK[r.k] = r.v; });
+    function pick(k) {
+      var r = d.thang.filter(function (x) { return x.k === k; })[0]; if (!r) return;
+      [].slice.call(view.querySelectorAll('[data-bar]')).forEach(function (b) { b.classList.toggle('on', b.getAttribute('data-bar') === k); });
+      $('#nu-read').innerHTML = '<b>' + esc(nuMonth(k)) + '</b>: ' + nuNum(r.tt) + ' m³' + (tbK[k] !== undefined && tbK[k] !== null ? ' <span class="tb">· trung bình cùng tòa ' + nuNum(tbK[k]) + ' m³</span>' : '');
+    }
+    pick(d.thangMoiNhat);
+    var svg = view.querySelector('.nu-chart');
+    svg.addEventListener('click', function (e) { var g = e.target.closest('[data-k]'); if (g) pick(g.getAttribute('data-k')); });
+    svg.addEventListener('keydown', function (e) { if (e.key === 'Enter' || e.key === ' ') { var g = e.target.closest('[data-k]'); if (g) { e.preventDefault(); pick(g.getAttribute('data-k')); } } });
+    $('#nu-back').onclick = viewNuoc;
+    var ys = $('#nu-nam');
+    if (ys) ys.onchange = function () {
+      ys.disabled = true;
+      nuocCall('traCuuNuoc', [q.toa, q.ma, q.ten, ys.value]).then(function (r2) { if (my !== S.nav) return; if (r2 && r2.ok) nuResult(my, r2, q); else { ys.disabled = false; toast((r2 && r2.msg) || 'Không tải được.', 'err'); } })
+        .catch(function (x) { ys.disabled = false; toast(x.message, 'err'); });
+    };
+  }
+
 
   /* ===== PHẦN 3: biểu mẫu tài sản, ghi bảo trì, lịch, tổng quan, tài khoản, định tuyến ===== */
 
@@ -714,13 +927,14 @@
     if (root === 'dashboard' && !Auth.can(['BQT'])) { toast('Chỉ Ban Quản Trị xem được trang này.', 'err'); go('/'); return; }
     if ((root === 'new' || root === 'edit') && !canEdit()) { toast('Bạn không có quyền thêm hoặc sửa tài sản.', 'err'); go('/'); return; }
     if (path !== lastPath) { window.scrollTo(0, 0); lastPath = path; }
-    var tab = { '': 'home', assets: 'assets', a: 'assets', edit: 'assets', 'new': 'assets', scan: 'scan', report: 'report', login: 'login', tasks: 'tasks', incidents: 'incidents', dashboard: 'dashboard' }[root] || 'home';
+    var tab = { nuoc: 'home', '': 'home', assets: 'assets', a: 'assets', edit: 'assets', 'new': 'assets', scan: 'scan', report: 'report', login: 'login', tasks: 'tasks', incidents: 'incidents', dashboard: 'dashboard' }[root] || 'home';
     S.curTab = tab; markTab(tab);
     if (root === '') return viewHome();
     if (root === 'assets') return viewAssets(r);
     if (root === 'a' && p[1]) return viewAsset(r, p[1]);
     if (root === 'edit' && p[1]) return viewEdit(r, p[1]);
     if (root === 'new') return viewEdit(r, '');
+    if (root === 'nuoc') return viewNuoc();
     if (root === 'scan') return viewScan();
     if (root === 'report') return viewReport(r);
     if (root === 'login') return viewLogin(r);
